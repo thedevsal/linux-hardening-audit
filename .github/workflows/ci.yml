@@ -1,0 +1,23 @@
+name: ci
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python: ["3.11", "3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      # No root needed: every test runs against a fake root folder with an ownership table.
+      - run: pip install -e ".[dev]"
+      - run: ruff check .
+      - run: pytest -q
+      - name: End-to-end demo (audit, plan, apply, verify, rollback)
+        run: bash demo/run_demo.sh
+      - name: Read-only audit of the CI runner itself
+        run: python -m lha audit --fail-on critical || true

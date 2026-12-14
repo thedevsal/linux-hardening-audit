@@ -1,0 +1,178 @@
+
+$ lha audit
+linux-hardening-audit on a fake root: 8 critical, 3 high, 0 medium
+
+CRITICAL  definition-writable  [b920637e29]
+  the definition of a root job that a non-root user can change
+  target:   /etc/systemd/system/legacy.service   (via legacy.service)
+  writable: /etc/systemd/system/legacy.service  (group: bob)
+  fix:      lha fix: make the file root-owned and not writable by others
+
+CRITICAL  envfile-writable  [08c97d861b]
+  the EnvironmentFile of a root service that a non-root user can change (PATH, PYTHONPATH, LD_PRELOAD...)
+  target:   /etc/default/app   (via app.service)
+  writable: /etc/default/app  (owner: bob)
+  fix:      lha fix: make the file root-owned and not writable by others
+
+CRITICAL  exec-writable  [3f7b502492]
+  root runs a program that a non-root user can change
+  target:   /home/alice/jobs/sync.sh   (via /var/spool/cron/crontabs/root:2)
+  writable: /home/alice  (owner: alice)
+  writable: /home/alice/jobs  (owner: alice)
+  writable: /home/alice/jobs/sync.sh  (owner: alice)
+  fix:      lha fix: run a root-owned copy from /opt (the plan says when it must be manual)
+
+CRITICAL  exec-writable  [cff213aa30]
+  root runs a program that a non-root user can change
+  target:   /home/alice/projects/customer-reports/nightly-export/scripts/2026/archive/export_and_compress_reports.sh   (via /var/spool/cron/crontabs/root:3)
+  writable: /home/alice  (owner: alice)
+  fix:      lha fix: run a root-owned copy from /opt (the plan says when it must be manual)
+
+CRITICAL  exec-writable  [e91fca035d]
+  root runs a script that a non-root user can change
+  target:   /home/alice/tools/backup.py   (via backup.service)
+  writable: /home/alice  (owner: alice)
+  writable: /home/alice/tools  (owner: alice)
+  writable: /home/alice/tools/backup.py  (owner: alice)
+  fix:      lha fix: run a root-owned copy from /opt (the plan says when it must be manual)
+
+CRITICAL  exec-writable  [8edb21528c]
+  root imports a Python module that a non-root user can change
+  target:   /home/alice/tools/helpers.py   (via backup.service)
+  writable: /home/alice  (owner: alice)
+  writable: /home/alice/tools  (owner: alice)
+  writable: /home/alice/tools/helpers.py  (owner: alice)
+  fix:      lha fix: run a root-owned copy from /opt (the plan says when it must be manual)
+
+CRITICAL  exec-writable  [c46084a50f]
+  root sources a shell file that a non-root user can change
+  target:   /home/bob/cleanup.conf   (via /etc/cron.d/cleanup:2)
+  writable: /home/bob  (owner: bob)
+  writable: /home/bob/cleanup.conf  (owner: bob)
+  fix:      lha fix: run a root-owned copy from /opt (the plan says when it must be manual)
+
+CRITICAL  venv-writable  [ad7288d4ca]
+  virtualenv of a root job can be modified (site-packages is code root imports)
+  target:   /opt/metrics/venv   (via metrics.service)
+  writable: /opt/metrics/venv/lib/python3.12/site-packages  (group: bob)
+  fix:      lha fix: run a root-owned copy from /opt
+
+HIGH      path-dir-writable  [9273795071]
+  directory in root's PATH is writable: a new file there can shadow a command root runs
+  target:   /opt/tools/bin
+  writable: /opt/tools/bin  (world: everyone)
+  fix:      lha fix: remove group/other write (or take the directory out of PATH)
+
+HIGH      root-equivalent-group  [6f955474f9]
+  member of 'docker': can start a container with the host's / mounted, as root
+  target:   group:docker
+  writable: group:docker  (group: alice)
+  fix:      lha fix: remove the user from the group, then end their sessions
+
+HIGH      workdir-writable  [6eeae04498]
+  root runs in a working directory that a non-root user can change
+  target:   /home/alice/jobs   (via /var/spool/cron/crontabs/root:2)
+  writable: /home/alice  (owner: alice)
+  writable: /home/alice/jobs  (owner: alice)
+  fix:      lha fix: run a root-owned copy from /opt
+
+$ lha fix --out plan.json
+[f8718bb1c1] run /var/spool/cron/crontabs/root:2 from a root-owned copy
+    copy /home/alice/jobs -> /opt/lha/cron-root-2/jobs (root:root, no group/other write)
+    crontab -u root (via stdin, exact line):
+        - '  */5 * * * * cd /home/alice/jobs && ./sync.sh >> /var/log/sync.log 2>&1'
+        + '  */5 * * * * cd /opt/lha/cron-root-2/jobs && ./sync.sh >> /var/log/sync.log 2>&1'
+    note: the copy in /opt/lha/cron-root-2 is a snapshot: deploy future changes there (root-owned), not to the old folder
+    note: if the service writes files inside its own folder, give it StateDirectory= or a writable data path
+
+[100be7a45a] run /var/spool/cron/crontabs/root:3 from a root-owned copy
+    copy /home/alice/projects/customer-reports/nightly-export/scripts/2026/archive -> /opt/lha/cron-root-3/archive (root:root, no group/other write)
+    crontab -u root (via stdin, exact line):
+        - '30 2 * * * /home/alice/projects/customer-reports/nightly-export/scripts/2026/archive/export_and_compress_reports.sh'
+        + '30 2 * * * /opt/lha/cron-root-3/archive/export_and_compress_reports.sh'
+    note: the copy in /opt/lha/cron-root-3 is a snapshot: deploy future changes there (root-owned), not to the old folder
+    note: if the service writes files inside its own folder, give it StateDirectory= or a writable data path
+
+[a93066750b] run backup.service from a root-owned copy
+    copy /home/alice/tools -> /opt/lha/backup.service/tools (root:root, no group/other write)
+    write /etc/systemd/system/backup.service.d/90-linux-hardening-audit.conf:
+        | # Written by linux-hardening-audit. It runs a root-owned copy instead of user-writable files.
+        | # Remove this file and run `systemctl daemon-reload` to go back (or: lha rollback).
+        | [Service]
+        | ExecStart=
+        | ExecStart=/usr/bin/python3 /opt/lha/backup.service/tools/backup.py --all
+    run systemctl daemon-reload
+    run systemctl restart backup.service
+    note: the copy in /opt/lha/backup.service is a snapshot: deploy future changes there (root-owned), not to the old folder
+    note: if the service writes files inside its own folder, give it StateDirectory= or a writable data path
+
+[0f5bebb131] run /etc/cron.d/cleanup:2 from a root-owned copy   (manual)
+    note: no entry script folder to copy; make these root-owned or move them to a root-owned path and update what loads them: /home/bob/cleanup.conf
+
+[79594c80fa] run metrics.service from a root-owned copy
+    copy /opt/metrics/venv -> /opt/lha/metrics.service/venv (root:root, no group/other write)
+    write /etc/systemd/system/metrics.service.d/90-linux-hardening-audit.conf:
+        | # Written by linux-hardening-audit. It runs a root-owned copy instead of user-writable files.
+        | # Remove this file and run `systemctl daemon-reload` to go back (or: lha rollback).
+        | [Service]
+        | ExecStart=
+        | ExecStart=/opt/lha/metrics.service/venv/bin/python -m metrics.main
+        | WorkingDirectory=/opt/metrics
+    run systemctl daemon-reload
+    run systemctl restart metrics.service
+    note: the copy in /opt/lha/metrics.service is a snapshot: deploy future changes there (root-owned), not to the old folder
+    note: if the service writes files inside its own folder, give it StateDirectory= or a writable data path
+
+[2547ba444a] make /etc/systemd/system/legacy.service root-owned, no group/other write
+    chown 0:0 + chmod 644 /etc/systemd/system/legacy.service (was 0:50 664)
+
+[e912c939cf] make /etc/default/app root-owned, no group/other write
+    chown 0:0 + chmod 644 /etc/default/app (was 1001:1001 664)
+
+[e684885dbf] make /opt/tools/bin root-owned, no group/other write
+    chown 0:0 + chmod 755 /opt/tools/bin (was 0:0 777)
+
+[f642751728] remove alice from docker
+    gpasswd -d alice docker
+    note: docker: can start a container with the host's / mounted, as root
+    note: logging out is not enough: while alice's systemd --user manager lives (lingering, another session, tmux) new processes still get the group. End them with `loginctl terminate-user alice`, or reboot. `lha verify-groups alice docker` lists processes that still have it.
+plan only: nothing was changed (add --apply to apply it)
+
+$ lha fix --plan plan.json --apply
+    note: logging out is not enough: while alice's systemd --user manager lives (lingering, another session, tmux) new processes still get the group. End them with `loginctl terminate-user alice`, or reboot. `lha verify-groups alice docker` lists processes that still have it.
+[f8718bb1c1] APPLIED: run /var/spool/cron/crontabs/root:2 from a root-owned copy
+[100be7a45a] APPLIED: run /var/spool/cron/crontabs/root:3 from a root-owned copy
+[a93066750b] APPLIED: run backup.service from a root-owned copy
+[79594c80fa] APPLIED: run metrics.service from a root-owned copy
+[2547ba444a] APPLIED: make /etc/systemd/system/legacy.service root-owned, no group/other write
+[e912c939cf] APPLIED: make /etc/default/app root-owned, no group/other write
+[e684885dbf] APPLIED: make /opt/tools/bin root-owned, no group/other write
+[f642751728] APPLIED: remove alice from docker
+    note: logging out is not enough: while alice's systemd --user manager lives (lingering, another session, tmux) new processes still get the group. End them with `loginctl terminate-user alice`, or reboot. `lha verify-groups alice docker` lists processes that still have it.
+
+$ lha audit
+linux-hardening-audit on a fake root: 1 critical, 0 high, 0 medium
+
+CRITICAL  exec-writable  [c46084a50f]
+  root sources a shell file that a non-root user can change
+  target:   /home/bob/cleanup.conf   (via /etc/cron.d/cleanup:2)
+  writable: /home/bob  (owner: bob)
+  writable: /home/bob/cleanup.conf  (owner: bob)
+  fix:      lha fix: run a root-owned copy from /opt (the plan says when it must be manual)
+
+$ lha verify-groups alice docker
+1 process(es) of alice still have docker: 4242
+end them with: loginctl terminate-user alice   (or reboot)
+
+$ lha rollback --all
+[100be7a45a] ROLLED BACK: run /var/spool/cron/crontabs/root:3 from a root-owned copy
+[2547ba444a] ROLLED BACK: make /etc/systemd/system/legacy.service root-owned, no group/other write
+[79594c80fa] ROLLED BACK: run metrics.service from a root-owned copy
+[a93066750b] ROLLED BACK: run backup.service from a root-owned copy
+[e684885dbf] ROLLED BACK: make /opt/tools/bin root-owned, no group/other write
+[e912c939cf] ROLLED BACK: make /etc/default/app root-owned, no group/other write
+[f642751728] ROLLED BACK: remove alice from docker
+[f8718bb1c1] ROLLED BACK: run /var/spool/cron/crontabs/root:2 from a root-owned copy
+
+$ lha audit
+linux-hardening-audit on a fake root: 8 critical, 3 high, 0 medium
